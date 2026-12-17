@@ -5,11 +5,9 @@ obj/
 *.d
 Generated/
 
-# Deb output. `packages/mirrored` is the exception: those debs are dependencies
-# this source publishes, so they are inputs, not output — the index cannot be
-# rebuilt without them.
+# Deb output.
 packages/*
-!packages/mirrored/
+
 
 # The generated package index and its copies. `scripts/make_repo.sh` writes these
 # into a directory that is then pushed to the `repo` repository, not this one.

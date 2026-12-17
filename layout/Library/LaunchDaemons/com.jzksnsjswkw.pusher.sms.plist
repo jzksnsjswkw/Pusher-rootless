@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.jzksnsjswkw.pusher.sms</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/PusherSMSHelper</string>
+	</array>
+	<key>UserName</key>
+	<string>root</string>
+	<!-- The service name the tweak connects to. It has to match the string in
+	     `SMSXPC.centerName` and the one in `main.m` — three places, and a
+	     mismatch shows up only as a connection that never arrives. -->
+	<key>MachServices</key>
+	<dict>
+		<key>com.jzksnsjswkw.pusher.sms</key>
+		<true/>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Restarted if it ever exits: the tweak has no way to start it, so a
+	     daemon that died would silently turn every later lookup into a miss. -->
+	<key>KeepAlive</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Background</string>
+</dict>
+</plist>

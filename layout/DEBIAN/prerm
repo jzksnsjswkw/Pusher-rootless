@@ -1,0 +1,6 @@
+#!/bin/sh
+# The daemon outlives a file removal: launchd keeps a loaded service until it is
+# told to drop it, and a plist that is gone does not stop the running process.
+LABEL=com.jzksnsjswkw.pusher.sms
+launchctl bootout system/$LABEL 2>/dev/null || true
+exit 0

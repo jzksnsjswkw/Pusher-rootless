@@ -1,11 +1,13 @@
 import Foundation
 
-/// Asks `imagent` which number a message was received on, then names the SIM.
+/// Asks the SMS helper which number a message was received on, then names the SIM.
 ///
 /// Two facts, from two places, because neither holds both:
 ///
 /// - The receiving number is on the message row as `destination_caller_id`, and
-///   only `imagent` may open that database.
+///   only a process with the Messages entitlement may open that database —
+///   SpringBoard cannot, and a dylib injected into it cannot be given the
+///   entitlement. That is what `PusherSMSHelper` exists for.
 /// - Which slot that number belongs to is in the settings (see
 ///   ``ActiveSIMController``), which is also where the name comes from. Matching on
 ///   the number rather than on a slot column is not a shortcut: the database has no
@@ -33,15 +35,14 @@ public enum SMSLookup {
             return nil
         }
 
-        // Over XPC, and answered directly rather than written somewhere to be
-        // polled for.
-        //
-        // `CPDistributedMessagingCenter` was the first attempt and its handler was
-        // never invoked in `imagent` — the sandbox refuses the lookup. SandyXpc
-        // reaches the same mach service through `bootstrap_look_up`, which the
-        // daemon may do, and the reply comes back on the call.
+        // Over XPC to the LaunchDaemon that holds the Messages entitlement.
+        // SpringBoard cannot open the database and a dylib here cannot be given
+        // the entitlement — AMFI refuses one on anything that is not a main
+        // binary — so the read has to happen somewhere else, and a daemon is the
+        // somewhere that does not need an injected process's permissions borrowed
+        // from it.
         guard let reply = SMSXPC.lookup(guid: guid) else {
-            lastFailure = "imagent is not reachable"
+            lastFailure = "the SMS helper did not answer"
             PusherLog.info("[PusherSMS] lookup failed: \(lastFailure ?? "")")
             return nil
         }

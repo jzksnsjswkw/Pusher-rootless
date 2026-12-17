@@ -1,6 +1,6 @@
 Package: com.jzksnsjswkw.pusher-rootless
 Name: Pusher-rootless
-Depends: mobilesubstrate, firmware (>= 15.0), com.opa334.altlist, com.82flex.libsandyxpc
+Depends: mobilesubstrate, firmware (>= 15.0), com.opa334.altlist
 Conflicts: com.noahsaso.pusher, com.jzksnsjswkw.pusher, com.jzksnsjswkw.pusher-roothide
 Replaces: com.noahsaso.pusher, com.jzksnsjswkw.pusher, com.jzksnsjswkw.pusher-roothide
 Provides: com.jzksnsjswkw.pusher

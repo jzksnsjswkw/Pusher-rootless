@@ -114,19 +114,22 @@ Pusher_CFLAGS = -fobjc-arc
 Pusher_FRAMEWORKS = UIKit Foundation SystemConfiguration
 # zlib: the icon encoder writes a palette PNG by hand (see IconPalette), and
 # that needs a deflate pass; libz is in the shared cache, so this adds no file.
-# `z` for the palette PNG encoder, SandyXpc for the SMS lookup — the whole reason
-# the library is a dependency is the sandbox: `bootstrap_look_up` from a tweak is
-# refused, and going through libSandy's profile is what lets `imagent` publish a
-# service this process may reach.
-Pusher_LIBRARIES = z SandyXpc
+# `z` for the palette PNG encoder. The SMS lookup is an NSXPCConnection to the
+# LaunchDaemon in Sources/SMSHelper — no library, no libSandy profile, no XPC
+# wrapper: a daemon launchd starts with its own entitlements is reachable by
+# plain XPC.
+Pusher_LIBRARIES = z
 Pusher_PRIVATE_FRAMEWORKS = AppSupport BulletinBoard
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
 after-install::
-	install.exec "killall -9 SpringBoard; killall -9 imagent || true"
+	install.exec "killall -9 SpringBoard"
 
 SUBPROJECTS += Sources/Preferences
 SUBPROJECTS += Sources/Flipswitch
-SUBPROJECTS += Sources/SMSService
+# The daemon that reads the SMS database. A tool, not a tweak: nothing is
+# injected into it, and it is started by launchd with the Messages entitlement —
+# which is the whole point, since a dylib cannot hold one.
+SUBPROJECTS += Sources/SMSHelper
 include $(THEOS_MAKE_PATH)/aggregate.mk

@@ -1,0 +1,17 @@
+#!/bin/sh
+# The SMS helper is a LaunchDaemon and nothing starts it until launchd is told to.
+# A daemon that is installed but never bootstrapped answers no lookups, and the
+# only symptom is every SMS arriving without a SIM line — so this runs on install
+# rather than leaving the user to work it out.
+#
+# `launchctl bootstrap` rather than `load`: the latter is deprecated and on a
+# roothide device it resolves paths inside the jailbreak prefix differently. The
+# plist is in the real root here, which is where launchd looks.
+PLIST=/Library/LaunchDaemons/com.jzksnsjswkw.pusher.sms.plist
+LABEL=com.jzksnsjswkw.pusher.sms
+
+if [ -f "$PLIST" ]; then
+    launchctl bootout system/$LABEL 2>/dev/null || true
+    launchctl bootstrap system "$PLIST" 2>/dev/null || true
+fi
+exit 0

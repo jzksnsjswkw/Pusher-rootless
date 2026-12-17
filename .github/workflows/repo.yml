@@ -99,9 +99,9 @@ jobs:
           # dpkg-deb is what reads the control fields, and macOS has no dpkg.
           brew install dpkg
           pip3 install --break-system-packages python-debian
-          # `packages/mirrored` is picked up by the script itself: SandyXpc is a
-          # runtime dependency whose debs belong in this source, or installing
-          # Pusher stops on an unresolved dependency nobody can find.
+          # `packages/mirrored` is picked up by the script itself: a deb whose
+          # upstream release is not ours belongs in this source or the dependency
+          # it satisfies cannot be installed by anyone who added only us.
           python3 tools/make_index.py \
             --project pusher \
             --tag "${{ steps.tag.outputs.value }}" \
