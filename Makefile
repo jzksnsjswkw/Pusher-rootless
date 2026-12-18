@@ -17,12 +17,36 @@ FINALPACKAGE = 1
 ARCHS = arm64 arm64e
 export ARCHS
 
+# The SDK is picked from Theos's own `sdks/` directory instead of `:latest:`.
+#
+# Theos resolves `latest` across both its own SDKs and the Xcode platform SDKs and
+# keeps the highest. Xcode's SDK has no `System/Library/PrivateFrameworks` at all
+# — no AppSupport, no BulletinBoard, no Preferences — so on a runner whose Xcode
+# is newer than the newest downloaded SDK the link dies with
+# `ld: framework 'AppSupport' not found`. Clang stays at `latest`; only the SDK
+# the headers and stubs come from is chosen here.
+#
+# Not every downloaded SDK works either. The Swift parts of UIKit and CryptoKit
+# live in the SDK's `usr/lib/swift/libswiftUIKit.tbd` / CryptoKit `.tbd`, and from
+# iPhoneOS17.0 on those stubs no longer export them, so `HashedAuthenticationCode
+# <SHA256>` (FeishuService) and `UIListContentConfiguration` (LegacyUI) fail with
+# `undefined symbols`. The rule is therefore: the newest SDK that still exports
+# both. That is the SDK every release so far has been built against.
+PUSHER_SDK_CANDIDATES := $(shell ls -d $(or $(THEOS),/opt/theos)/sdks/iPhoneOS*.sdk 2>/dev/null | sort -V -r)
+PUSHER_SDK := $(shell for sdk in $(PUSHER_SDK_CANDIDATES); do \
+                 grep -q 'CryptoKit6SHA256V' $$sdk/System/Library/Frameworks/CryptoKit.framework/CryptoKit.tbd 2>/dev/null || continue; \
+                 grep -q 's5UIKit26UIListContentConfigurationVMn' $$sdk/usr/lib/swift/libswiftUIKit.tbd 2>/dev/null || continue; \
+                 [ -d $$sdk/System/Library/PrivateFrameworks/AppSupport.framework ] || continue; \
+                 echo $$sdk | sed -e 's|.*/iPhoneOS||' -e 's|\.sdk$$||'; break; \
+               done)
+PUSHER_SDK := $(if $(strip $(PUSHER_SDK)),$(strip $(PUSHER_SDK)),latest)
+
 ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
-	TARGET = iphone:clang:latest:15.0
+	TARGET = iphone:clang:$(PUSHER_SDK):15.0
 else ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
-	TARGET = iphone:clang:latest:15.0
+	TARGET = iphone:clang:$(PUSHER_SDK):15.0
 else ifeq ($(THEOS_PACKAGE_SCHEME),)
-	TARGET = iphone:clang:latest:13.0
+	TARGET = iphone:clang:$(PUSHER_SDK):13.0
 else
 $(error Unknown THEOS_PACKAGE_SCHEME '$(THEOS_PACKAGE_SCHEME)': use unset (rootful), rootless, or roothide)
 endif
