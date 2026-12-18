@@ -15,13 +15,6 @@
 # Built as a tool, not a tweak: nothing is injected, and there is no Logos.
 
 # One architecture, matching the parent project.
-ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
-	ARCHS = arm64
-else ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
-	ARCHS = arm64e
-else
-$(error THEOS_PACKAGE_SCHEME must be set: use THEOS_PACKAGE_SCHEME=roothide (or =rootless). Building this subproject on its own would otherwise pick arm64e by default and produce a binary for the wrong layout)
-endif
 
 include $(THEOS)/makefiles/common.mk
 

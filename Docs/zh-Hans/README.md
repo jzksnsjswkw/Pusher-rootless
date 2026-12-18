@@ -4,7 +4,8 @@
 
 [NoahSaso/Pusher](https://github.com/NoahSaso/Pusher) 的无根（rootless）版本。
 
-支持 iOS 15–16（roothide 设备也支持）。内置 Bark / 飞书 / 企业微信 / Pushover /
+支持 iOS 13–16：iOS 15+ 使用 rootless / roothide，iOS 13–14 使用传统 rootful。
+内置 Bark / 飞书 / 企业微信 / Pushover /
 Pushbullet / IFTTT / Pusher Receiver / Webhook 等服务，支持自定义服务、每应用覆盖、
 设备 / 声音列表、通知设置条件与中文界面。
 
@@ -13,15 +14,19 @@ Pushbullet / IFTTT / Pusher Receiver / Webhook 等服务，支持自定义服务
 依赖：Theos + `com.opa334.altlist`（来自 [AltList](https://github.com/opa334/AltList)）。
 
 ```bash
-# rootless
+# rootful（iOS 13–14，包名 com.jzksnsjswkw.pusher）
+make clean package
+# rootless（iOS 15+）
 THEOS_PACKAGE_SCHEME=rootless make clean package
-# roothide
+# roothide（iOS 15+）
 THEOS_PACKAGE_SCHEME=roothide make clean package
 ```
 
 安装到设备（需先在 Makefile 里配置 `THEOS_DEVICE_IP` / `THEOS_DEVICE_PORT`）：
 
 ```bash
+# rootful
+make clean do
 # rootless
 THEOS_PACKAGE_SCHEME=rootless make clean do
 # roothide

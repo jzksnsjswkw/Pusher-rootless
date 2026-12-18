@@ -9,6 +9,11 @@ import UIKit
 ///
 /// Sound lists and Pushbullet's device list allow exactly one selection;
 /// Pushover's device list allows several.
+///
+/// Refresh uses completion callbacks, not `async`/`await`: iOS 13 has no Swift
+/// concurrency runtime, and a single `swift_task_*` symbol would stop dyld
+/// loading the whole preferences bundle. The provider APIs call back on the
+/// main queue, so every UI update below runs on the main thread.
 @objc(NSPDeviceSoundListController)
 open class DeviceSoundListController: ListController {
     /// The `{ name, id, enabled }` entries currently shown.
@@ -36,8 +41,11 @@ open class DeviceSoundListController: ListController {
     /// Explanatory text shown above the list.
     open var footerText: String? { nil }
 
-    /// Refreshes the list from the provider. Subclasses override.
-    open func updateItems() async throws {}
+    /// Refreshes the list from the provider. Subclasses override and must call
+    /// `completion` exactly once, on the main queue.
+    open func updateItems(completion: @escaping (Error?) -> Void) {
+        completion(nil)
+    }
 
     /// The storage key for this list.
     var storageKey: String { isSoundMode ? PrefKey.sounds : PrefKey.devices }
@@ -83,7 +91,7 @@ open class DeviceSoundListController: ListController {
 
         loadItems()
         reloadEntries()
-        Task { await refresh() }
+        refresh()
     }
 
     private func readSpecifierContext() {
@@ -137,29 +145,31 @@ open class DeviceSoundListController: ListController {
     // MARK: - Remote refresh
 
     /// Runs the provider's refresh, reporting failures in an alert.
-    private func refresh() async {
+    private func refresh() {
         showActivityIndicator()
-        defer { hideActivityIndicator() }
-        do {
-            try await updateItems()
-            saveItems()
-            reloadEntries()
-        } catch {
-            guard let controller = navigationController else { return }
-            let alert = UIAlertController(
-                title: "Network Error".localized,
-                message: error.localizedDescription,
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "Ok".localized, style: .default) { _ in
-                controller.popViewController(animated: true)
-            })
-            present(alert, animated: true)
+        updateItems { [weak self] error in
+            guard let self else { return }
+            self.hideActivityIndicator()
+            if let error {
+                guard let controller = self.navigationController else { return }
+                let alert = UIAlertController(
+                    title: "Network Error".localized,
+                    message: error.localizedDescription,
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "Ok".localized, style: .default) { _ in
+                    controller.popViewController(animated: true)
+                })
+                self.present(alert, animated: true)
+                return
+            }
+            self.saveItems()
+            self.reloadEntries()
         }
     }
 
     @objc private func beginUpdate() {
-        Task { await refresh() }
+        refresh()
     }
 
     private func showActivityIndicator() {
@@ -169,10 +179,8 @@ open class DeviceSoundListController: ListController {
     }
 
     private func hideActivityIndicator() {
-        DispatchQueue.main.async { [self] in
-            activityIndicator?.stopAnimating()
-            navigationItem.rightBarButtonItem = updateButton
-        }
+        activityIndicator?.stopAnimating()
+        navigationItem.rightBarButtonItem = updateButton
     }
 
     /// Merges `fetched` (id -> display name) into the list, keeping the user's
@@ -301,36 +309,42 @@ public final class DeviceListController: DeviceSoundListController {
         }
     }
 
-    public override func updateItems() async throws {
+    public override func updateItems(completion: @escaping (Error?) -> Void) {
         switch serviceType {
         case PushoverService.serviceName:
-            try await updatePushoverDevices()
+            updatePushoverDevices(completion: completion)
         case PushbulletService.serviceName:
-            try await updatePushbulletDevices()
+            updatePushbulletDevices(completion: completion)
         default:
-            break
+            completion(nil)
         }
     }
 
     /// Pushover has no device-list endpoint, so the credentials are validated
     /// and the stored devices kept as-is.
-    private func updatePushoverDevices() async throws {
-        guard let instanceID else { return }
+    private func updatePushoverDevices(completion: @escaping (Error?) -> Void) {
+        guard let instanceID else { completion(nil); return }
         let credentials = PrefsStore.instance(instanceID)
         let body = [
             "token": credentials.string(PrefKey.token, default: ""),
             "user": credentials.string(PrefKey.user, default: ""),
         ]
-        let json = try await PushoverAPI.post(
-            path: "users/validate.json", body: body
-        )
-        // `status` is 1 on success; anything else carries a reason.
-        let status = (json["status"] as? NSNumber)?.intValue ?? 0
-        guard status != 0 else {
-            let errors = json["errors"] as? [String] ?? []
-            throw ProviderError.server(
-                errors.isEmpty ? "Server response: \(json)" : errors.joined(separator: "\n")
-            )
+        PushoverAPI.post(path: "users/validate.json", body: body) { result in
+            switch result {
+            case .failure(let error):
+                completion(error)
+            case .success(let json):
+                // `status` is 1 on success; anything else carries a reason.
+                let status = (json["status"] as? NSNumber)?.intValue ?? 0
+                guard status != 0 else {
+                    let errors = json["errors"] as? [String] ?? []
+                    completion(ProviderError.server(
+                        errors.isEmpty ? "Server response: \(json)" : errors.joined(separator: "\n")
+                    ))
+                    return
+                }
+                completion(nil)
+            }
         }
     }
 
@@ -340,19 +354,26 @@ public final class DeviceListController: DeviceSoundListController {
     /// per-instance, but the credential is. Nothing assigned it, so `currentToken()`
     /// returned nil and every fetch failed with "no credentials", which is what the
     /// device list showing nothing looked like.
-    private func updatePushbulletDevices() async throws {
+    private func updatePushbulletDevices(completion: @escaping (Error?) -> Void) {
         PushbulletAPI.instanceID = instanceID
-        let response = try await PushbulletAPI.get("devices")
-        let devices = response["devices"] as? [[String: Any]] ?? []
-        let fetched = devices.compactMap { device -> (String, String)? in
-            // `active` is absent on older accounts, where the device is usable.
-            guard (device["active"] as? NSNumber)?.boolValue ?? true,
-                  let id = device["iden"] as? String, !id.isEmpty
-            else { return nil }
-            let name = (device["nickname"] as? String) ?? (device["model"] as? String) ?? ""
-            return (id, name)
+        PushbulletAPI.get("devices") { result in
+            switch result {
+            case .failure(let error):
+                completion(error)
+            case .success(let response):
+                let devices = response["devices"] as? [[String: Any]] ?? []
+                let fetched = devices.compactMap { device -> (String, String)? in
+                    // `active` is absent on older accounts, where the device is usable.
+                    guard (device["active"] as? NSNumber)?.boolValue ?? true,
+                          let id = device["iden"] as? String, !id.isEmpty
+                    else { return nil }
+                    let name = (device["nickname"] as? String) ?? (device["model"] as? String) ?? ""
+                    return (id, name)
+                }
+                self.merge(fetched: fetched.map { (id: $0.0, name: $0.1) })
+                completion(nil)
+            }
         }
-        merge(fetched: fetched.map { (id: $0.0, name: $0.1) })
     }
 }
 
@@ -363,30 +384,40 @@ public final class DeviceListController: DeviceSoundListController {
 public final class SoundListController: DeviceSoundListController {
     public override var onlyAllowOne: Bool { true }
 
-    public override func updateItems() async throws {
-        guard let instanceID, let service = serviceType else { return }
+    public override func updateItems(completion: @escaping (Error?) -> Void) {
+        guard let instanceID, let service = serviceType else { completion(nil); return }
         let token = PrefsStore.instance(instanceID).string(PrefKey.token, default: "")
 
         switch service {
         case PushoverService.serviceName:
-            let json = try await PushoverAPI.getSounds(token: token)
-            let status = (json["status"] as? NSNumber)?.intValue ?? 0
-            guard status != 0 else {
-                let errors = json["errors"] as? [String] ?? []
-                throw ProviderError.server(
-                    errors.isEmpty ? "Server response: \(json)" : errors.joined(separator: "\n")
-                )
+            PushoverAPI.getSounds(token: token) { result in
+                switch result {
+                case .failure(let error):
+                    completion(error)
+                case .success(let json):
+                    let status = (json["status"] as? NSNumber)?.intValue ?? 0
+                    guard status != 0 else {
+                        let errors = json["errors"] as? [String] ?? []
+                        completion(ProviderError.server(
+                            errors.isEmpty ? "Server response: \(json)" : errors.joined(separator: "\n")
+                        ))
+                        return
+                    }
+                    // Pushover returns the sounds as an id -> display-name dictionary.
+                    let sounds = json["sounds"] as? [String: String] ?? [:]
+                    self.merge(fetched: sounds.map { (id: $0.key, name: $0.value) })
+                    completion(nil)
+                }
             }
-            // Pushover returns the sounds as an id -> display-name dictionary.
-            let sounds = json["sounds"] as? [String: String] ?? [:]
-            merge(fetched: sounds.map { (id: $0.key, name: $0.value) })
         case PushbulletService.serviceName:
-            try await updatePushbulletSounds()
+            updatePushbulletSounds(completion: completion)
         default:
-            break
+            completion(nil)
         }
     }
 
     /// Pushbullet has no sound list, so the list is left as it is.
-    private func updatePushbulletSounds() async throws {}
+    private func updatePushbulletSounds(completion: @escaping (Error?) -> Void) {
+        completion(nil)
+    }
 }

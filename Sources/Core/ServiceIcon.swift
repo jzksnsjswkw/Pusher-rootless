@@ -128,15 +128,39 @@ public enum ServiceIcon {
         ("Orange", .systemOrange),
         ("Yellow", .systemYellow),
         ("Green", .systemGreen),
-        ("Mint", .systemMint),
-        ("Teal", .systemTeal),
+        ("Mint", mintColor),
+        ("Teal", tealColor),
         ("Blue", .systemBlue),
-        ("Indigo", .systemIndigo),
+        ("Indigo", indigoColor),
         ("Purple", .systemPurple),
         ("Pink", .systemPink),
-        ("Brown", .systemBrown),
+        ("Brown", brownColor),
         ("Gray", .systemGray),
     ]
+
+    // Four of the system colors were added in iOS 15, and the rootful build runs
+    // back to iOS 13. Keep the exact system color where it exists and rebuild it
+    // from its RGB on the older systems, where an old UIKit has no such class
+    // property at all.
+    private static var mintColor: UIColor {
+        if #available(iOS 15.0, *) { return .systemMint }
+        return UIColor(red: 0.00, green: 0.78, blue: 0.66, alpha: 1)
+    }
+
+    private static var tealColor: UIColor {
+        if #available(iOS 15.0, *) { return .systemTeal }
+        return UIColor(red: 0.13, green: 0.63, blue: 0.71, alpha: 1)
+    }
+
+    private static var indigoColor: UIColor {
+        if #available(iOS 15.0, *) { return .systemIndigo }
+        return UIColor(red: 0.35, green: 0.34, blue: 0.84, alpha: 1)
+    }
+
+    private static var brownColor: UIColor {
+        if #available(iOS 15.0, *) { return .systemBrown }
+        return UIColor(red: 0.65, green: 0.45, blue: 0.26, alpha: 1)
+    }
 
     // MARK: - Stored form
 

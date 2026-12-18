@@ -313,9 +313,19 @@ enum ServiceTransfer {
         })
         sheet.addAction(UIAlertAction(title: "From a File".localized, style: .default) {
             _ in
-            let picker = UIDocumentPickerViewController(
-                forOpeningContentTypes: [.json, .plainText, .text], asCopy: true
-            )
+            let picker: UIDocumentPickerViewController
+            if #available(iOS 14.0, *) {
+                picker = UIDocumentPickerViewController(
+                    forOpeningContentTypes: [.json, .plainText, .text], asCopy: true
+                )
+            } else {
+                // `UTType` and the content-type initializer are iOS 14. The
+                // older UTI strings and initializer are still present on iOS 13.
+                picker = UIDocumentPickerViewController(
+                    documentTypes: ["public.json", "public.plain-text", "public.text"],
+                    in: .open
+                )
+            }
             picker.allowsMultipleSelection = false
             picker.delegate = FilePickerDelegate.shared
             FilePickerDelegate.shared.onPick = { url, failure in
@@ -725,7 +735,7 @@ final class TransferPickerController: UIViewController {
         tableView = UITableView(frame: view.bounds, style: .insetGrouped)
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        tableView.register(PusherSubtitleCell.self, forCellReuseIdentifier: "cell")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "switch")
         tableView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tableView)
@@ -792,9 +802,7 @@ extension TransferPickerController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if indexPath.section == 1 {
             let cell = tableView.dequeueReusableCell(withIdentifier: "switch", for: indexPath)
-            var configuration = UIListContentConfiguration.cell()
-            configuration.text = companionLabel
-            cell.contentConfiguration = configuration
+            configureTextCell(cell, text: companionLabel)
             cell.accessoryType = .none
             cell.selectionStyle = .none
 
@@ -810,13 +818,13 @@ extension TransferPickerController: UITableViewDataSource, UITableViewDelegate {
         let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
         let item = items[indexPath.row]
 
-        var configuration = UIListContentConfiguration.subtitleCell()
-        configuration.text = item.name
-        configuration.secondaryText = item.detail
-        configuration.secondaryTextProperties.color = .secondaryLabel
-        configuration.image = item.icon
-        configuration.imageProperties.maximumSize = CGSize(width: 29, height: 29)
-        cell.contentConfiguration = configuration
+        configureSubtitleCell(
+            cell,
+            text: item.name,
+            detail: item.detail,
+            detailColor: .secondaryLabel,
+            image: item.icon
+        )
         cell.accessoryView = nil
         cell.accessoryType = selected.contains(item.name) ? .checkmark : .none
         return cell

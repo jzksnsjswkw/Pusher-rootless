@@ -81,6 +81,13 @@ jobs:
     # `<scheme> make clean` rather than `make clean`: the clean target itself
     # depends on the scheme, and cleaning without one leaves the previous
     # scheme's staged files in place.
+    # Rootful is the absence of a scheme: its layout is the classic root and its
+    # floor is iOS 13, the only scheme that reaches checkra1n/palera1n devices.
+    - name: Build package - rootful
+      run: |
+        make clean
+        FINALPACKAGE=1 make package
+
     - name: Build package - rootless
       run: |
         THEOS_PACKAGE_SCHEME=rootless make clean

@@ -186,11 +186,13 @@ public final class ImageHostPickerController: UITableViewController {
         picker.sourceRow = row
         let navigation = UINavigationController(rootViewController: picker)
         navigation.modalPresentationStyle = .pageSheet
-        if let sheet = navigation.sheetPresentationController {
-            // Half the screen: four rows and two lines of text fit, and the setting
-            // it came from stays visible behind it.
-            sheet.detents = [.medium(), .large()]
-            sheet.prefersGrabberVisible = true
+        if #available(iOS 15.0, *) {
+            if let sheet = navigation.sheetPresentationController {
+                // Half the screen: four rows and two lines of text fit, and the setting
+                // it came from stays visible behind it.
+                sheet.detents = [.medium(), .large()]
+                sheet.prefersGrabberVisible = true
+            }
         }
         picker.onSelect = { _ in
             guard let row = picker.sourceRow else { return }

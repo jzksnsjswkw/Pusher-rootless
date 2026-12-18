@@ -25,6 +25,8 @@ public final class CustomServiceListController: PlainViewController, ServiceTran
     private var addButton: UIBarButtonItem!
     private var editButton: UIBarButtonItem!
     private var transferButton: UIBarButtonItem!
+    /// Kept for the iOS 13 action-sheet fallback to the transfer menu.
+    private var canExport = false
 
     public override func viewDidLoad() {
         super.viewDidLoad()
@@ -41,10 +43,18 @@ public final class CustomServiceListController: PlainViewController, ServiceTran
         navigationItem.title = "Services".localized
         // Both actions sit on the right: the left slot is the back button, and
         // taking it traps the user on this page.
-        transferButton = UIBarButtonItem(
-            image: UIImage(systemName: "ellipsis.circle"),
-            menu: UIMenu(title: "", children: [])
-        )
+        if #available(iOS 14.0, *) {
+            transferButton = UIBarButtonItem(
+                image: UIImage(systemName: "ellipsis.circle"),
+                menu: UIMenu(title: "", children: [])
+            )
+        } else {
+            transferButton = UIBarButtonItem(
+                image: UIImage(systemName: "ellipsis.circle"),
+                style: .plain, target: self,
+                action: #selector(showTransferActions(_:))
+            )
+        }
         addButton = UIBarButtonItem(barButtonSystemItem: .add, target: self,
                                     action: #selector(addDefinition))
         editButton = UIBarButtonItem(title: "Edit".localized, style: .plain,
@@ -85,6 +95,9 @@ public final class CustomServiceListController: PlainViewController, ServiceTran
         editButton?.isEnabled = tableView.isEditing || !definitions.isEmpty
 
         let canExport = !definitions.isEmpty
+        self.canExport = canExport
+        guard #available(iOS 14.0, *) else { return }
+
         let export = UIAction(
             title: "Export…".localized,
             image: UIImage(systemName: "square.and.arrow.up")
@@ -106,6 +119,25 @@ public final class CustomServiceListController: PlainViewController, ServiceTran
             ServiceTransfer.offerImport(from: self, scope: .services)
         }
         transferButton?.menu = UIMenu(title: "", children: [export, importAction])
+    }
+
+    /// The iOS 13 fallback for the transfer menu above.
+    @objc private func showTransferActions(_ sender: UIBarButtonItem) {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        let export = UIAlertAction(title: "Export…".localized, style: .default) { [weak self] _ in
+            guard let self else { return }
+            ServiceTransfer.offerExport(from: self, scope: .services)
+        }
+        export.isEnabled = canExport
+        sheet.addAction(export)
+        sheet.addAction(UIAlertAction(title: "Import…".localized, style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.applyEditing(false)
+            ServiceTransfer.offerImport(from: self, scope: .services)
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel".localized, style: .cancel))
+        sheet.popoverPresentationController?.barButtonItem = sender
+        present(sheet, animated: true)
     }
 
     /// Turns editing off, including the button's title.

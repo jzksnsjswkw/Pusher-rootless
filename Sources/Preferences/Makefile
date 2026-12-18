@@ -5,6 +5,10 @@
 # copy of the pipeline and guarantees the UI and the tweak read prefs the same
 # way.
 
+# Swift 5 mode on rootful keeps the concurrency runtime dependency compatible
+# with iOS 13; see the root Makefile for why.
+Pusher_SWIFT_VERSION = $(if $(THEOS_PACKAGE_SCHEME),6,5)
+
 # The same Swift optimisation setting the tweak uses: this bundle compiles the
 # identical Core sources, and two builds of one codebase that optimise differently
 # would be a difference nobody could explain later. `-num-threads` is what makes a
@@ -14,13 +18,6 @@ SWIFT_OPTFLAG = -O -whole-module-optimization -num-threads $(shell sysctl -n hw.
 # One architecture, matching the parent project: each scheme installs on one kind
 # of device only, so building both doubles the work for a binary half of which is
 # discarded.
-ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
-	ARCHS = arm64
-else ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
-	ARCHS = arm64e
-else
-$(error THEOS_PACKAGE_SCHEME must be set: use THEOS_PACKAGE_SCHEME=roothide (or =rootless). Building this subproject on its own would otherwise pick arm64e by default and produce a binary for the wrong layout)
-endif
 
 include $(THEOS)/makefiles/common.mk
 
@@ -37,6 +34,12 @@ Pusher_PRIVATE_FRAMEWORKS = Preferences AppSupport
 Pusher_CFLAGS = -fobjc-arc
 ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
 	Pusher_LDFLAGS += -rpath @loader_path/.jbroot/Library/Frameworks -rpath @loader_path/.jbroot/usr/lib
+else ifeq ($(THEOS_PACKAGE_SCHEME),)
+	# Rootful installs at the real /Library/PreferenceBundles/Pusher.bundle.
+	# AltList lives at /Library/Frameworks, which from the bundle executable is
+	# @loader_path/../../Frameworks. Without this rpath dyld cannot resolve
+	# @rpath/AltList.framework/AltList and refuses to load the bundle.
+	Pusher_LDFLAGS += -rpath @loader_path/../../Frameworks
 endif
 
 include $(THEOS_MAKE_PATH)/bundle.mk

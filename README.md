@@ -4,7 +4,8 @@
 
 Rootless version of [NoahSaso/Pusher](https://github.com/NoahSaso/Pusher).
 
-Supports iOS 15–16, roothide devices included. Built-in services: Bark, Feishu,
+Supports iOS 13–16: iOS 15+ uses the rootless/roothide layouts, and iOS 13–14
+uses the classic rootful layout. Built-in services: Bark, Feishu,
 WeChat Work, Pushover, Pushbullet, IFTTT, Pusher Receiver and a generic webhook —
 plus user-defined services, per-app overrides, device & sound lists, notification
 settings conditions and a Chinese interface.
@@ -14,13 +15,15 @@ settings conditions and a Chinese interface.
 You need Theos and `com.opa334.altlist` from
 [AltList](https://github.com/opa334/AltList).
 
-The scheme must be named — the build stops without one, because a classic rootful
-package is not something this repository produces.
+The scheme decides the install layout and the iOS floor. Rootful is the default,
+so pass a scheme only for rootless/roothide:
 
 ```bash
-# rootless
+# rootful (iOS 13–14, com.jzksnsjswkw.pusher)
+make clean package
+# rootless (iOS 15+)
 THEOS_PACKAGE_SCHEME=rootless make clean package
-# roothide
+# roothide (iOS 15+)
 THEOS_PACKAGE_SCHEME=roothide make clean package
 ```
 
@@ -28,6 +31,8 @@ Install to a device (set `THEOS_DEVICE_IP` / `THEOS_DEVICE_PORT` in the Makefile
 first):
 
 ```bash
+# rootful
+make clean do
 # rootless
 THEOS_PACKAGE_SCHEME=rootless make clean do
 # roothide

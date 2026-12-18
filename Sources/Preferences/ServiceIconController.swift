@@ -233,12 +233,34 @@ public final class ServiceIconController: PSViewController {
     }
 
     @objc private func pickPhoto() {
-        var configuration = PHPickerConfiguration()
-        configuration.filter = .images
-        configuration.selectionLimit = 1
-        let picker = PHPickerViewController(configuration: configuration)
-        picker.delegate = self
-        present(picker, animated: true)
+        if #available(iOS 14.0, *) {
+            var configuration = PHPickerConfiguration()
+            configuration.filter = .images
+            configuration.selectionLimit = 1
+            let picker = PHPickerViewController(configuration: configuration)
+            picker.delegate = self
+            present(picker, animated: true)
+        } else {
+            // PHPicker is iOS 14; the photo library picker is the iOS 13 path.
+            let picker = UIImagePickerController()
+            picker.sourceType = .photoLibrary
+            picker.delegate = self
+            present(picker, animated: true)
+        }
+    }
+
+    /// Accepts a picture from either picker.
+    private func acceptPickedImage(_ image: UIImage?) {
+        guard let image else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.photoImage = image
+            self.isPhotoSource = true
+            // The tint row and the symbol grid no longer describe what is
+            // shown, so the page returns to a consistent state.
+            self.tableView.reloadData()
+            self.invalidate()
+        }
     }
 }
 
@@ -330,17 +352,20 @@ extension ServiceIconController: UITableViewDataSource, UITableViewDelegate {
 
         case .photo:
             let cell = tableView.dequeueReusableCell(withIdentifier: "plain", for: indexPath)
-            var configuration = UIListContentConfiguration.cell()
             if indexPath.row == 0 {
-                configuration.text = "Choose from Photos".localized
-                configuration.image = UIImage(systemName: "photo.on.rectangle")
-                cell.accessoryType = .none
+                configureTextCell(
+                    cell,
+                    text: "Choose from Photos".localized,
+                    image: UIImage(systemName: "photo.on.rectangle")
+                )
             } else {
-                configuration.text = "No Icon".localized
-                configuration.image = UIImage(systemName: "nosign")
-                cell.accessoryType = .none
+                configureTextCell(
+                    cell,
+                    text: "No Icon".localized,
+                    image: UIImage(systemName: "nosign")
+                )
             }
-            cell.contentConfiguration = configuration
+            cell.accessoryType = .none
             cell.selectionStyle = .default
             return cell
 
@@ -367,23 +392,29 @@ extension ServiceIconController: UITableViewDataSource, UITableViewDelegate {
 
 // MARK: - Photo library
 
+@available(iOS 14.0, *)
 extension ServiceIconController: PHPickerViewControllerDelegate {
     public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         guard let provider = results.first?.itemProvider,
               provider.canLoadObject(ofClass: UIImage.self) else { return }
         provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-            guard let image = object as? UIImage else { return }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.photoImage = image
-                self.isPhotoSource = true
-                // The tint row and the symbol grid no longer describe what is
-                // shown, so the page returns to a consistent state.
-                self.tableView.reloadData()
-                self.invalidate()
-            }
+            self?.acceptPickedImage(object as? UIImage)
         }
+    }
+}
+
+extension ServiceIconController: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    public func imagePickerController(
+        _ picker: UIImagePickerController,
+        didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+    ) {
+        picker.dismiss(animated: true)
+        acceptPickedImage(info[.originalImage] as? UIImage)
+    }
+
+    public func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
     }
 }
 
@@ -401,6 +432,7 @@ private final class IconCell: UITableViewCell {
     private var onSelectSymbol: ((String) -> Void)?
     private var onSelectTint: ((Int) -> Void)?
     private var buttons: [UIButton] = []
+    private var symbols: [String] = []
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -431,6 +463,16 @@ private final class IconCell: UITableViewCell {
     private func reset() {
         for view in stack.arrangedSubviews { view.removeFromSuperview() }
         buttons = []
+        symbols = []
+    }
+
+    @objc private func symbolTapped(_ sender: UIButton) {
+        guard sender.tag < symbols.count else { return }
+        onSelectSymbol?(symbols[sender.tag])
+    }
+
+    @objc private func tintTapped(_ sender: UIButton) {
+        onSelectTint?(sender.tag)
     }
 
     func configure(
@@ -439,8 +481,9 @@ private final class IconCell: UITableViewCell {
     ) {
         reset()
         onSelectSymbol = onSelect
+        self.symbols = symbols
         let color = ServiceIcon.tints[max(0, min(tint, ServiceIcon.tints.count - 1))].color
-        for symbol in symbols {
+        for (index, symbol) in symbols.enumerated() {
             let button = UIButton(type: .system)
             let configuration = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
             button.setImage(UIImage(systemName: symbol, withConfiguration: configuration), for: .normal)
@@ -450,9 +493,8 @@ private final class IconCell: UITableViewCell {
             button.widthAnchor.constraint(equalToConstant: 46).isActive = true
             button.heightAnchor.constraint(equalToConstant: 46).isActive = true
             button.accessibilityLabel = symbol
-            button.addAction(UIAction { [weak self] _ in
-                self?.onSelectSymbol?(symbol)
-            }, for: .touchUpInside)
+            button.tag = index
+            button.addTarget(self, action: #selector(symbolTapped(_:)), for: .touchUpInside)
             stack.addArrangedSubview(button)
             buttons.append(button)
         }
@@ -474,9 +516,8 @@ private final class IconCell: UITableViewCell {
                 button.setImage(UIImage(systemName: "circle.slash"), for: .normal)
                 button.tintColor = .secondaryLabel
             }
-            button.addAction(UIAction { [weak self] _ in
-                self?.onSelectTint?(index)
-            }, for: .touchUpInside)
+            button.tag = index
+            button.addTarget(self, action: #selector(tintTapped(_:)), for: .touchUpInside)
             stack.addArrangedSubview(button)
             buttons.append(button)
         }

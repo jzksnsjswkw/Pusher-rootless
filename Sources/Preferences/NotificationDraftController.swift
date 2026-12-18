@@ -285,12 +285,47 @@ public final class NotificationDraftController: PlainViewController {
     }
 
     private func pickImage() {
-        var configuration = PHPickerConfiguration()
-        configuration.filter = .images
-        configuration.selectionLimit = 1
-        let picker = PHPickerViewController(configuration: configuration)
-        picker.delegate = self
-        present(picker, animated: true)
+        if #available(iOS 14.0, *) {
+            var configuration = PHPickerConfiguration()
+            configuration.filter = .images
+            configuration.selectionLimit = 1
+            let picker = PHPickerViewController(configuration: configuration)
+            picker.delegate = self
+            present(picker, animated: true)
+        } else {
+            // PHPicker is iOS 14; the photo library picker is the iOS 13 path.
+            let picker = UIImagePickerController()
+            picker.sourceType = .photoLibrary
+            picker.delegate = self
+            present(picker, animated: true)
+        }
+    }
+
+    /// Saves a picked picture where SpringBoard can read it and points the draft
+    /// at it. Shared by the iOS 14 PHPicker and the iOS 13 image picker.
+    fileprivate func acceptPickedImage(_ image: UIImage?) {
+        guard let image, let data = image.pngData() else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            // Written to disk because the path, not the image, is what
+            // crosses to SpringBoard — and written to a directory both
+            // processes can reach. `temporaryDirectory` is this process's own
+            // sandbox container, which SpringBoard cannot open; the shared
+            // preferences directory is readable by both and is where this
+            // tweak already keeps the files the two sides exchange.
+            guard let url = NotificationDraft.attachmentScratchURL() else { return }
+            do {
+                try data.write(to: url)
+            } catch {
+                // Reported rather than swallowed: a silent failure here is
+                // "the attachment does not appear", with nothing to go on.
+                self.presentAlert("Could not save the attachment: \(error.localizedDescription)")
+                return
+            }
+            self.temporaryFiles.append(url)
+            self.draft.attachmentURL = url
+            self.table.reloadData()
+        }
     }
 
     @objc private func clearImage() {
@@ -489,36 +524,29 @@ extension NotificationDraftController {
 
 // MARK: - Image picking
 
+@available(iOS 14.0, *)
 extension NotificationDraftController: PHPickerViewControllerDelegate {
     public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         guard let provider = results.first?.itemProvider,
               provider.canLoadObject(ofClass: UIImage.self) else { return }
         provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-            guard let image = object as? UIImage,
-                  let data = image.pngData() else { return }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                // Written to disk because the path, not the image, is what
-                // crosses to SpringBoard — and written to a directory both
-                // processes can reach. `temporaryDirectory` is this process's own
-                // sandbox container, which SpringBoard cannot open; the shared
-                // preferences directory is readable by both and is where this
-                // tweak already keeps the files the two sides exchange.
-                guard let url = NotificationDraft.attachmentScratchURL() else { return }
-                do {
-                    try data.write(to: url)
-                } catch {
-                    // Reported rather than swallowed: a silent failure here is
-                    // "the attachment does not appear", with nothing to go on.
-                    self.presentAlert("Could not save the attachment: \(error.localizedDescription)")
-                    return
-                }
-                self.temporaryFiles.append(url)
-                self.draft.attachmentURL = url
-                self.table.reloadData()
-            }
+            self?.acceptPickedImage(object as? UIImage)
         }
+    }
+}
+
+extension NotificationDraftController: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    public func imagePickerController(
+        _ picker: UIImagePickerController,
+        didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+    ) {
+        picker.dismiss(animated: true)
+        acceptPickedImage(info[.originalImage] as? UIImage)
+    }
+
+    public func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
     }
 }
 

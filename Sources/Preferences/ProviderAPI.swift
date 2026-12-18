@@ -13,26 +13,34 @@ enum ProviderError: LocalizedError {
 
 /// Thin clients for the provider endpoints the device and sound pickers read.
 ///
-/// They are separate from the push services on purpose: the services build a
-/// payload for a *notification*, while these list the account's devices and
-/// sounds for the settings UI. Both are async and throw, so the callers can
-/// await them and report failures in one place.
+/// These use URLSession's completion handlers rather than `async`/`await`: the
+/// settings bundle must load on iOS 13, which has no Swift concurrency runtime
+/// at all. Even one `swift_task_*` undefined symbol makes dyld refuse to load
+/// the whole bundle, so the picker cannot use the modern concurrency API.
+/// Every completion is delivered on the main queue, where callers update UI.
 enum PushoverAPI {
     private static let base = "https://api.pushover.net/1"
 
     /// Validates the credentials and reads the account's devices.
-    static func post(path: String, body: [String: Any]) async throws -> [String: Any] {
+    static func post(
+        path: String,
+        body: [String: Any],
+        completion: @escaping (Result<[String: Any], Error>) -> Void
+    ) {
         var request = URLRequest(url: URL(string: "\(base)/\(path)")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 10
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return try await perform(request)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        perform(request, completion: completion)
     }
 
     /// The sounds this account may use.
-    static func getSounds(token: String) async throws -> [String: Any] {
+    static func getSounds(
+        token: String,
+        completion: @escaping (Result<[String: Any], Error>) -> Void
+    ) {
         var components = URLComponents(string: "\(base)/sounds.json")!
         components.queryItems = [URLQueryItem(name: "token", value: token)]
 
@@ -40,24 +48,33 @@ enum PushoverAPI {
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 10
-        return try await perform(request)
+        perform(request, completion: completion)
     }
 
-    private static func perform(_ request: URLRequest) async throws -> [String: Any] {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard !data.isEmpty else {
-            throw ProviderError.server(
-                "Server did not respond. Please check your internet connection or try again later.".localized
-            )
-        }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ProviderError.server("Network Error".localized)
-        }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            // A 4xx still carries a JSON body with the provider's own message.
-            throw ProviderError.server(json["error"] as? String ?? "\(json)")
-        }
-        return json
+    private static func perform(
+        _ request: URLRequest,
+        completion: @escaping (Result<[String: Any], Error>) -> Void
+    ) {
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            let result: Result<[String: Any], Error> = {
+                if let error { return .failure(error) }
+                guard let data, !data.isEmpty else {
+                    return .failure(ProviderError.server(
+                        "Server did not respond. Please check your internet connection or try again later.".localized
+                    ))
+                }
+                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    return .failure(ProviderError.server("Network Error".localized))
+                }
+                guard let http = response as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode) else {
+                    // A 4xx still carries a JSON body with the provider's own message.
+                    return .failure(ProviderError.server(json["error"] as? String ?? "\(json)"))
+                }
+                return .success(json)
+            }()
+            DispatchQueue.main.async { completion(result) }
+        }.resume()
     }
 }
 
@@ -65,30 +82,44 @@ enum PushoverAPI {
 enum PushbulletAPI {
     private static let base = "https://api.pushbullet.com/v2"
 
-    static func get(_ path: String) async throws -> [String: Any] {
-        guard let token = currentToken() else { throw ProviderError.server("Missing access token") }
+    static func get(
+        _ path: String,
+        completion: @escaping (Result<[String: Any], Error>) -> Void
+    ) {
+        guard let token = currentToken() else {
+            completion(.failure(ProviderError.server("Missing access token")))
+            return
+        }
         var request = URLRequest(url: URL(string: "\(base)/\(path)")!)
         request.httpMethod = "GET"
         request.setValue(token, forHTTPHeaderField: "Access-Token")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 10
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard !data.isEmpty else {
-            throw ProviderError.server(
-                "Server did not respond. Please check your internet connection or try again later.".localized
-            )
-        }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ProviderError.server("Network Error".localized)
-        }
-        if let error = json["error"] as? [String: Any] {
-            throw ProviderError.server(error["message"] as? String ?? "Unknown Error".localized)
-        }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw ProviderError.server("\(json)")
-        }
-        return json
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            let result: Result<[String: Any], Error> = {
+                if let error { return .failure(error) }
+                guard let data, !data.isEmpty else {
+                    return .failure(ProviderError.server(
+                        "Server did not respond. Please check your internet connection or try again later.".localized
+                    ))
+                }
+                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    return .failure(ProviderError.server("Network Error".localized))
+                }
+                if let error = json["error"] as? [String: Any] {
+                    return .failure(ProviderError.server(
+                        error["message"] as? String ?? "Unknown Error".localized
+                    ))
+                }
+                guard let http = response as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode) else {
+                    return .failure(ProviderError.server("\(json)"))
+                }
+                return .success(json)
+            }()
+            DispatchQueue.main.async { completion(result) }
+        }.resume()
     }
 
     /// The access token of the instance being refreshed.

@@ -37,6 +37,10 @@ public class ServiceListController: PlainViewController, ServiceTransferHost {
     /// Set while the list is reordered, so the visual order is kept without
     /// re-sorting underneath the drag.
     private var isReordering = false
+    /// Whether the export action should be offered. Kept for the iOS 13 action
+    /// sheet, which is rebuilt each time it is shown rather than living in a
+    /// `UIMenu` that could carry an enabled state.
+    private var canExport = false
 
     /// The initializers the Preferences framework uses to build a detail page.
     ///
@@ -72,7 +76,7 @@ public class ServiceListController: PlainViewController, ServiceTransferHost {
             ? root?.view.bounds ?? view.bounds
             : view.bounds
         servicesTable = UITableView(frame: frame, style: .insetGrouped)
-        servicesTable.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellIdentifier)
+        servicesTable.register(PusherSubtitleCell.self, forCellReuseIdentifier: Self.cellIdentifier)
         servicesTable.dataSource = self
         servicesTable.delegate = self
         servicesTable.allowsSelectionDuringEditing = true
@@ -86,10 +90,20 @@ public class ServiceListController: PlainViewController, ServiceTransferHost {
         )
         // Import and export live behind this menu rather than on a page of their
         // own: there is nothing to look at, only something to do.
-        transferButton = UIBarButtonItem(
-            image: UIImage(systemName: "ellipsis.circle"),
-            menu: UIMenu(title: "", children: [])
-        )
+        if #available(iOS 14.0, *) {
+            transferButton = UIBarButtonItem(
+                image: UIImage(systemName: "ellipsis.circle"),
+                menu: UIMenu(title: "", children: [])
+            )
+        } else {
+            // Menus on bar buttons are iOS 14. On iOS 13 the same two actions
+            // are offered from an action sheet when the button is tapped.
+            transferButton = UIBarButtonItem(
+                image: UIImage(systemName: "ellipsis.circle"),
+                style: .plain, target: self,
+                action: #selector(showTransferActions(_:))
+            )
+        }
         navigationItem.title = "Instances".localized
         // Actions sit on the right, as on the Services page: the left slot is the
         // back button, and the add button must stay reachable in edit mode, when
@@ -165,6 +179,9 @@ public class ServiceListController: PlainViewController, ServiceTransferHost {
     /// is exactly where an import is most wanted.
     private func updateTransferMenu() {
         let canExport = !instances.isEmpty
+        self.canExport = canExport
+        guard #available(iOS 14.0, *) else { return }
+
         let export = UIAction(
             title: "Export…".localized,
             image: UIImage(systemName: "square.and.arrow.up")
@@ -182,6 +199,24 @@ public class ServiceListController: PlainViewController, ServiceTransferHost {
             ServiceTransfer.offerImport(from: self, scope: .instances)
         }
         transferButton?.menu = UIMenu(title: "", children: [export, importAction])
+    }
+
+    /// The iOS 13 fallback for the transfer menu above.
+    @objc private func showTransferActions(_ sender: UIBarButtonItem) {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        let export = UIAlertAction(title: "Export…".localized, style: .default) { [weak self] _ in
+            guard let self else { return }
+            ServiceTransfer.offerExport(from: self, scope: .instances)
+        }
+        export.isEnabled = canExport
+        sheet.addAction(export)
+        sheet.addAction(UIAlertAction(title: "Import…".localized, style: .default) { [weak self] _ in
+            guard let self else { return }
+            ServiceTransfer.offerImport(from: self, scope: .instances)
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel".localized, style: .cancel))
+        sheet.popoverPresentationController?.barButtonItem = sender
+        present(sheet, animated: true)
     }
 
     @objc private func toggleEditing(_ sender: UIBarButtonItem) {
@@ -319,18 +354,13 @@ extension ServiceListController: UITableViewDataSource, UITableViewDelegate {
         let cell = tableView.dequeueReusableCell(withIdentifier: Self.cellIdentifier, for: indexPath)
         guard let instance = instance(at: indexPath) else { return cell }
 
-        // A content configuration rather than `textLabel`: the marked row needs a
-        // second line, and a plain `UITableViewCell` has no detail label to put it
-        // in — assigning to one would silently do nothing.
-        var content = UIListContentConfiguration.subtitleCell()
-        content.text = Localization.instanceDisplayName(instance)
-        if instance.hasMissingService {
-            content.secondaryText = "Service deleted".localized
-            content.secondaryTextProperties.color = .systemRed
-        }
-        content.image = artwork(forType: instance.type)
-        content.imageProperties.maximumSize = CGSize(width: 29, height: 29)
-        cell.contentConfiguration = content
+        configureSubtitleCell(
+            cell,
+            text: Localization.instanceDisplayName(instance),
+            detail: instance.hasMissingService ? "Service deleted".localized : nil,
+            detailColor: instance.hasMissingService ? .systemRed : nil,
+            image: artwork(forType: instance.type)
+        )
         cell.accessoryType = .disclosureIndicator
 
         // The switch is the row's own accessory, so it is rebuilt each time

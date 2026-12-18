@@ -3,63 +3,66 @@ THEOS_DEVICE_PORT=22
 
 FINALPACKAGE = 1
 
-# The package scheme must be named. It picks the layout the device needs, and
-# guessing was never safe: a build without a scheme targets the classic rootful
-# paths, which no supported device uses, and it fails in a way that looks like a
-# code error rather than a missing argument.
+# Package scheme. It picks the install layout, the linked libraries, the
+# architectures and the iOS floor:
 #
-#   make package THEOS_PACKAGE_SCHEME=roothide    # roothide / Dopamine
-#   make package THEOS_PACKAGE_SCHEME=rootless    # rootless (elsewhere)
+#   (unset)                                    rootful — iOS 13 floor
+#   make package THEOS_PACKAGE_SCHEME=rootless  /var/jb — iOS 15 floor
+#   make package THEOS_PACKAGE_SCHEME=roothide  random jbroot — iOS 15 floor
 #
-# Both use the 16.5 SDK: the deployment target is iOS 15, since neither layout
-# exists before it, and the tweak reaches older systems only through the rootful
-# build this repository no longer produces.
-# One architecture per scheme, because each is only ever installed on one kind of
-# device: roothide is arm64e, rootless is arm64. Theos builds both by default, so
-# leaving it alone compiled every source file twice and threw half of it away at
-# packaging time.
+# Every scheme builds both architectures: arm64 for A11 and older, arm64e for
+# A12 and newer, whose arm64e processes (SpringBoard among them) refuse to load
+# an arm64 dylib. One `ARCHS` for all schemes keeps the rules identical and lets
+# a single deb serve both device generations, whichever layout it targets.
+ARCHS = arm64 arm64e
+export ARCHS
+
 ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
-	TARGET = iphone:clang:16.5:15.0
-	ARCHS = arm64
+	TARGET = iphone:clang:latest:15.0
 else ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
-	TARGET = iphone:clang:16.5:15.0
-	ARCHS = arm64e
+	TARGET = iphone:clang:latest:15.0
+else ifeq ($(THEOS_PACKAGE_SCHEME),)
+	TARGET = iphone:clang:latest:13.0
 else
-$(error THEOS_PACKAGE_SCHEME must be set: use THEOS_PACKAGE_SCHEME=roothide (or =rootless). A rootful build is not supported — the 14.x SDK crashes Swift 6.3, and no supported device uses that layout)
+$(error Unknown THEOS_PACKAGE_SCHEME '$(THEOS_PACKAGE_SCHEME)': use unset (rootful), rootless, or roothide)
 endif
 
 # The scheme also decides the install prefix and the rpath the Preferences
 # bundle needs; without one, AltList.framework fails to load at runtime
 # ("Library not loaded: @rpath/AltList.framework/AltList").
 
-# The package name carries `-rootless` on both schemes.
-#
-# Not a per-scheme suffix: a client keys a package on name and architecture
-# together, so one name with two architectures is one row in Sileo and two debs on
-# disk. That is what lets an upgrade cross schemes — the record that
-# `dpkg --purge` removes is the same one, and the version comparison is between
-# two builds of the same package rather than between two unrelated packages that
-# happen to conflict.
-#
-# The bare `com.jzksnsjswkw.pusher` is kept as `Provides:` so anything that
-# depended on a name this project used to publish still resolves.
-#
-# The display name is `Pusher-rootless` on both schemes, and the `sed` below is
-# what enforces it: the template's own `Name:` is the same string, but one place
-# deciding means a template edit cannot make the two schemes disagree.
+# The rootless and roothide builds ship `com.jzksnsjswkw.pusher-rootless` and
+# display as `Pusher-rootless`. The rootful build is a different package: an
+# arm64 device can install two builds under one name only if dpkg treats them as
+# the same package, and a rootless upgrade must not replace a working rootful
+# install. Keeping the names distinct makes the two layouts independent.
 #
 # The source `control` is a template, never shipped: `deb.mk` reads it at parse
-# time and the copy below is what ends up inside the deb. It carries no suffix for
-# the same reason — the `sed` here is the only thing that decides, and a value in
-# the file would only be a second place for it to go wrong.
-PUSHER_PACKAGE_NAME := com.jzksnsjswkw.pusher-rootless
-PUSHER_DISPLAY_NAME := Pusher-rootless
+# time and the per-scheme copy below is what ends up inside the deb. One place
+# decides `Package:`, `Name:` and `Depends:`, so a template edit cannot make two
+# schemes disagree.
+ifeq ($(THEOS_PACKAGE_SCHEME),)
+	PUSHER_PACKAGE_NAME := com.jzksnsjswkw.pusher
+	PUSHER_DISPLAY_NAME := Pusher
+	PUSHER_MIN_IOS := 13.0
+else
+	PUSHER_PACKAGE_NAME := com.jzksnsjswkw.pusher-rootless
+	PUSHER_DISPLAY_NAME := Pusher-rootless
+	PUSHER_MIN_IOS := 15.0
+endif
 
-PUSHER_CONTROL := $(THEOS_PROJECT_DIR)/.theos/control.$(THEOS_PACKAGE_SCHEME)
-$(shell mkdir -p $(THEOS_PROJECT_DIR)/.theos && \
+PUSHER_SCHEME_KEY := $(if $(THEOS_PACKAGE_SCHEME),$(THEOS_PACKAGE_SCHEME),rootful)
+# `THEOS_PROJECT_DIR` is only set by `common.mk`, which is included below, so
+# the first generation of this control file has to use `CURDIR`. The same command
+# is run again after the include, where `THEOS_PROJECT_DIR` exists; using one
+# stable path means the two writes land in the same file.
+PUSHER_CONTROL := $(CURDIR)/.theos/control.$(PUSHER_SCHEME_KEY)
+PUSHER_CONTROL_CMD = mkdir -p $(CURDIR)/.theos && \
         /usr/bin/sed -e 's|^Package: .*|Package: $(PUSHER_PACKAGE_NAME)|' \
                       -e 's|^Name: .*|Name: $(PUSHER_DISPLAY_NAME)|' \
-            $(THEOS_PROJECT_DIR)/control > $(PUSHER_CONTROL))
+                      -e 's|^Depends: .*|Depends: mobilesubstrate, firmware (>= $(PUSHER_MIN_IOS)), com.opa334.altlist|' \
+            $(CURDIR)/control > $(PUSHER_CONTROL)
+$(shell $(PUSHER_CONTROL_CMD))
 _THEOS_DEB_PACKAGE_CONTROL_PATH := $(PUSHER_CONTROL)
 
 include $(THEOS)/makefiles/common.mk
@@ -67,11 +70,7 @@ include $(THEOS)/makefiles/common.mk
 # `deb.mk` reads the project's `control` file at parse time, with `:=`, so the
 # copy has to be handed over *after* that include — and before the packaging rules
 # expand their recipes.
-PUSHER_CONTROL := $(THEOS_PROJECT_DIR)/.theos/control.$(THEOS_PACKAGE_SCHEME)
-$(shell mkdir -p $(THEOS_PROJECT_DIR)/.theos && \
-        /usr/bin/sed -e 's|^Package: .*|Package: $(PUSHER_PACKAGE_NAME)|' \
-                      -e 's|^Name: .*|Name: $(PUSHER_DISPLAY_NAME)|' \
-            $(THEOS_PROJECT_DIR)/control > $(PUSHER_CONTROL))
+$(shell $(PUSHER_CONTROL_CMD))
 _THEOS_DEB_PACKAGE_CONTROL_PATH := $(PUSHER_CONTROL)
 
 # `package.mk` clears `THEOS_PACKAGE_NAME` and `deb.mk` recomputes it from the
@@ -80,7 +79,32 @@ _THEOS_DEB_PACKAGE_CONTROL_PATH := $(PUSHER_CONTROL)
 # to carry the name the package does.
 THEOS_PACKAGE_NAME := $(PUSHER_PACKAGE_NAME)
 
+# Rootful also reaches iOS 14, where Apple Clang 21's default Objective-C
+# pointer authentication on arm64e produces signed class pointers that iOS 14's
+# dyld does not finish rebasing — libobjc then reads a class pointer with the PAC
+# bits still in it and SpringBoard respring-loops. Ask the compiler not to sign
+# them. The options are probed so older clang (which does not sign by default)
+# still builds; the probe has to use the *rootful* deployment target.
+ifeq ($(THEOS_PACKAGE_SCHEME),)
+PUSHER_OBJC_PTRAUTH_OPTOUT := $(shell "$(TARGET_CC)" -target arm64e-apple-ios13.0 -fno-ptrauth-objc-class-ro -fno-ptrauth-objc-isa -fno-ptrauth-objc-interface-sel -x c -fsyntax-only /dev/null >/dev/null 2>&1 && echo "-fno-ptrauth-objc-class-ro -fno-ptrauth-objc-isa -fno-ptrauth-objc-interface-sel")
+ifneq ($(strip $(PUSHER_OBJC_PTRAUTH_OPTOUT)),)
+# The flags reach the subprojects (and Swift, via -Xcc) through ADDITIONAL_CFLAGS,
+# which must be exported. A plain `+=` would append them again in every recursive
+# make — the exported value is the starting point there — and the changed flag
+# list changes Theos's object-file tag, so swiftc cannot find the output map the
+# parent generated. Keep the flags present exactly once.
+ADDITIONAL_CFLAGS := $(PUSHER_OBJC_PTRAUTH_OPTOUT) $(filter-out $(PUSHER_OBJC_PTRAUTH_OPTOUT),$(ADDITIONAL_CFLAGS))
+export ADDITIONAL_CFLAGS
+endif
+endif
+
 # Swift build settings for every target in this project.
+#
+# Rootful targets iOS 13, where the OS has no Swift concurrency runtime: a
+# binary built in Swift 6 mode carries a weak `@rpath/libswift_Concurrency.dylib`
+# dependency that dyld cannot satisfy there. The per-target `*_SWIFT_VERSION`
+# variables below set Swift 5 mode on rootful, keeping the `async`/`await`
+# source but using the compatibility library shipped with the OS.
 #
 # Theos defaults to `-O -whole-module-optimization -num-threads 1`: one `swiftc`
 # invocation for the whole module, optimising with a single thread. That is the
@@ -97,7 +121,13 @@ PUSHER_SWIFT_OPTFLAG := -O -whole-module-optimization -num-threads $(shell sysct
 SWIFT_OPTFLAG = $(PUSHER_SWIFT_OPTFLAG)
 export SWIFT_OPTFLAG
 
+# Swift 5 language mode on rootful is a belt-and-braces guard: the settings UI
+# no longer uses `async`/`await` at all (see ProviderAPI), so no concurrency
+# runtime is needed on iOS 13. Keeping Swift 5 mode means a future accidental
+# `Task` cannot silently reintroduce a `swift_task_*` dependency into a binary
+# that must load on iOS 13. The rootless schemes stay on Swift 6.
 TWEAK_NAME = Pusher
+Pusher_SWIFT_VERSION = $(if $(THEOS_PACKAGE_SCHEME),6,5)
 
 # Swift is the default language: Sources/Core is the whole pipeline,
 # Sources/Shared is preference storage and logging, and only the two Logos files
@@ -133,3 +163,36 @@ SUBPROJECTS += Sources/Flipswitch
 # which is the whole point, since a dylib cannot hold one.
 SUBPROJECTS += Sources/SMSHelper
 include $(THEOS_MAKE_PATH)/aggregate.mk
+
+# Rootful is the only scheme that runs on iOS 14. The compiler opt-out above
+# asks clang not to sign Objective-C class pointers, but as a fallback rewrite
+# any arm64e __objc_data auth-rebases that slipped through into plain rebases,
+# then re-sign (the fixup changes bytes the signature covers). This recipe is
+# deliberately after aggregate.mk: double-colon recipes run in definition order,
+# and the staged binaries only exist once the subprojects have staged.
+ifeq ($(THEOS_PACKAGE_SCHEME),)
+PUSHER_ARM64E_FIXUPS = $(THEOS_PROJECT_DIR)/.github/scripts/patch_arm64e_fixups.py
+PUSHER_STAGED_BINARIES = \
+	$(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/Pusher.dylib \
+	$(THEOS_STAGING_DIR)/Library/PreferenceBundles/Pusher.bundle/Pusher \
+	$(THEOS_STAGING_DIR)/Library/Switches/PusherFlipswitch.bundle/PusherFlipswitch \
+	$(THEOS_STAGING_DIR)/usr/libexec/PusherSMSHelper
+
+internal-stage::
+	@set -e; \
+	for f in $(PUSHER_STAGED_BINARIES); do \
+		[ -f "$$f" ] || { echo "pusher: missing staged file: $$f" >&2; exit 1; }; \
+	done; \
+	status=0; \
+	python3 $(PUSHER_ARM64E_FIXUPS) --status $(PUSHER_STAGED_BINARIES) || status=$$?; \
+	if [ "$$status" -eq 0 ]; then \
+		CODESIGN_ALLOCATE="$(TARGET_CODESIGN_ALLOCATE)" $(TARGET_CODESIGN) \
+			-S$(THEOS_PROJECT_DIR)/Sources/SMSHelper/SMSHelper.entitlements \
+			"$(THEOS_STAGING_DIR)/usr/libexec/PusherSMSHelper"; \
+		for f in $(filter-out $(THEOS_STAGING_DIR)/usr/libexec/PusherSMSHelper,$(PUSHER_STAGED_BINARIES)); do \
+			CODESIGN_ALLOCATE="$(TARGET_CODESIGN_ALLOCATE)" $(TARGET_CODESIGN) -S "$$f"; \
+		done; \
+	elif [ "$$status" -ne 3 ]; then \
+		exit "$$status"; \
+	fi
+endif
