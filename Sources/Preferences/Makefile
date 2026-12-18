@@ -5,10 +5,6 @@
 # copy of the pipeline and guarantees the UI and the tweak read prefs the same
 # way.
 
-# Swift 5 mode on rootful keeps the concurrency runtime dependency compatible
-# with iOS 13; see the root Makefile for why.
-Pusher_SWIFT_VERSION = $(if $(THEOS_PACKAGE_SCHEME),6,5)
-
 # The same Swift optimisation setting the tweak uses: this bundle compiles the
 # identical Core sources, and two builds of one codebase that optimise differently
 # would be a difference nobody could explain later. `-num-threads` is what makes a

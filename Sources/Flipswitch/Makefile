@@ -1,9 +1,5 @@
 # Flipswitch bundle (control-center toggle).
 #
-# Match the root Makefile's language mode. No concurrency is used here, but
-# keeping one mode per scheme avoids surprises when files move between targets.
-PusherFlipswitch_SWIFT_VERSION = $(if $(THEOS_PACKAGE_SCHEME),6,5)
-
 # Compiles only the shared preference layer plus the switch itself: the toggle
 # needs to read and write one preference, not the push pipeline.
 

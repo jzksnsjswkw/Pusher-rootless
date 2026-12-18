@@ -124,12 +124,6 @@ endif
 
 # Swift build settings for every target in this project.
 #
-# Rootful targets iOS 13, where the OS has no Swift concurrency runtime: a
-# binary built in Swift 6 mode carries a weak `@rpath/libswift_Concurrency.dylib`
-# dependency that dyld cannot satisfy there. The per-target `*_SWIFT_VERSION`
-# variables below set Swift 5 mode on rootful, keeping the `async`/`await`
-# source but using the compatibility library shipped with the OS.
-#
 # Theos defaults to `-O -whole-module-optimization -num-threads 1`: one `swiftc`
 # invocation for the whole module, optimising with a single thread. That is the
 # reason a build sits with one compiler process busy while eleven cores idle — the
@@ -145,13 +139,11 @@ PUSHER_SWIFT_OPTFLAG := -O -whole-module-optimization -num-threads $(shell sysct
 SWIFT_OPTFLAG = $(PUSHER_SWIFT_OPTFLAG)
 export SWIFT_OPTFLAG
 
-# Swift 5 language mode on rootful is a belt-and-braces guard: the settings UI
-# no longer uses `async`/`await` at all (see ProviderAPI), so no concurrency
-# runtime is needed on iOS 13. Keeping Swift 5 mode means a future accidental
-# `Task` cannot silently reintroduce a `swift_task_*` dependency into a binary
-# that must load on iOS 13. The rootless schemes stay on Swift 6.
+# No `*_SWIFT_VERSION` override anywhere in this project: Theos passes
+# `-swift-version 5` by default, and that is what every scheme here wants. Swift
+# 6 mode turns on strict concurrency checking, and this codebase has a dozen
+# deliberately unsynchronised static caches that only compile under Swift 5.
 TWEAK_NAME = Pusher
-Pusher_SWIFT_VERSION = $(if $(THEOS_PACKAGE_SCHEME),6,5)
 
 # Swift is the default language: Sources/Core is the whole pipeline,
 # Sources/Shared is preference storage and logging, and only the two Logos files
